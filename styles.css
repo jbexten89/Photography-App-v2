@@ -2565,6 +2565,7 @@ select option {
 .btn.danger:hover { opacity: 0.9; }
 .btn.icon { padding: 4px 8px; font-size: 12px; }
 .file-btn { cursor: pointer; text-align: center; }
+.file-btn.disabled { opacity: 0.5; pointer-events: none; }
 
 /* TRENDS PAYEE FILTER */
 .trend-filter {

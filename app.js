@@ -6580,6 +6580,242 @@ document.getElementById("btn-undo-expense-import")?.addEventListener("click", ()
 // Initial render of the undo UI
 setTimeout(refreshExpenseImportUndoUi, 0);
 
+// =====================================================================
+// TAX RETURN HISTORY IMPORT
+// No tax data lives in this repo. The user picks a Tax-History.html
+// export via the file input in Settings; we parse the `D` and `BIZ_ONLY`
+// object literals out of it at runtime and build transactions from them.
+// =====================================================================
+const HISTORICAL_ACCOUNT = "📜 Historical (Tax Return)";
+
+// Pull a top-level `const <name> = { ... };` object literal out of a text
+// blob by balanced-brace scan. Returns the literal text (including braces)
+// or null if not found. String-aware so braces inside quoted strings are
+// ignored.
+function extractObjectLiteralFromSource(src, varName) {
+  const header = new RegExp("(?:const|let|var)\\s+" + varName + "\\s*=\\s*\\{");
+  const m = header.exec(src);
+  if (!m) return null;
+  const start = m.index + m[0].length - 1; // index of the opening '{'
+  let depth = 0, inStr = null, esc = false;
+  for (let i = start; i < src.length; i++) {
+    const ch = src[i];
+    if (inStr) {
+      if (esc) { esc = false; continue; }
+      if (ch === "\\") { esc = true; continue; }
+      if (ch === inStr) inStr = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") { inStr = ch; continue; }
+    if (ch === "{") depth++;
+    else if (ch === "}") {
+      depth--;
+      if (depth === 0) return src.slice(start, i + 1);
+    }
+  }
+  return null;
+}
+
+// Parse an object literal string into a value. Uses new Function so the
+// literal can contain unquoted keys (the Tax-History.html export uses JS
+// object syntax, not strict JSON). The source file is uploaded by the user
+// from their own machine — same trust boundary as any CSV they import.
+function evalObjectLiteral(literal) {
+  return new Function("return (" + literal + ");")();
+}
+
+// Normalize one year's parsed entry into the shape the importer expects.
+function normalizeYearData(y) {
+  if (!y || !y.c) return null;
+  const c = y.c;
+  return {
+    gross: +c.gross || 0,
+    returns: +c.returns || 0,
+    cogs: +c.cogs || 0,
+    exp: +c.exp || 0,
+    miles: c.miles || null,
+    e: c.e || {},
+  };
+}
+
+// Parse a Tax-History.html text blob into { [year]: normalized } for every
+// year present in the D or BIZ_ONLY objects.
+function parseTaxHistoryHtml(text) {
+  const out = {};
+  const sources = ["D", "BIZ_ONLY"];
+  for (const name of sources) {
+    const lit = extractObjectLiteralFromSource(text, name);
+    if (!lit) continue;
+    let parsed;
+    try { parsed = evalObjectLiteral(lit); }
+    catch (err) { throw new Error(`Couldn't parse ${name}: ${err.message}`); }
+    Object.keys(parsed).forEach(k => {
+      const yr = +k;
+      if (!/^\d{4}$/.test(String(yr))) return;
+      const n = normalizeYearData(parsed[k]);
+      if (n) out[yr] = n;
+    });
+  }
+  return out;
+}
+
+function refreshTaxHistoryImportUi() {
+  const meta = document.getElementById("tax-history-import-meta");
+  const undo = document.getElementById("btn-undo-tax-history-import");
+  const picker = document.getElementById("file-import-tax-history");
+  const pickerLabel = document.getElementById("lbl-import-tax-history");
+  const last = state.lastTaxHistoryImport;
+  if (undo) undo.disabled = !last;
+  if (picker) picker.disabled = !!last; // one import at a time; undo first to re-import
+  if (pickerLabel) pickerLabel.classList.toggle("disabled", !!last);
+  if (meta) {
+    meta.textContent = last
+      ? `Imported ${last.count} tx on ${new Date(last.when).toLocaleDateString()}. Undo to re-import.`
+      : "Not yet imported.";
+  }
+}
+
+function importTaxReturnHistory(data) {
+  if (state.lastTaxHistoryImport) {
+    alert("Already imported. Undo the previous import first if you want to re-run it.");
+    return;
+  }
+  if (!data || !Object.keys(data).length) {
+    alert("No year data found in the uploaded file.");
+    return;
+  }
+  const years = Object.keys(data).map(Number).sort();
+  const yearList = `${years[0]}–${years[years.length - 1]}`;
+  if (!confirm(
+    `Import filed Schedule C data for ${yearList} (${years.length} years)?\n\n` +
+    `• Each year adds: 1 gross-sales income tx, 1 COGS expense tx, 1 refunds tx (if any), and 1 expense tx per category.\n` +
+    `• All land in a dedicated "${HISTORICAL_ACCOUNT}" account dated Dec 31 of each year.\n` +
+    `• Pre-reconciled so they don't clutter your bank reconcile.\n` +
+    `• HIDDEN from reports/charts by default — flip the toggle below to include them.\n\n` +
+    `A one-click Undo button becomes available immediately after import.`
+  )) return;
+
+  // Force a fresh backup before anything destructive-ish.
+  try { if (typeof downloadBackup === "function") downloadBackup(); } catch {}
+
+  const batchId = "txhist-" + Date.now() + "-" + Math.random().toString(36).slice(2, 8);
+  if (!state.accounts.includes(HISTORICAL_ACCOUNT)) state.accounts.push(HISTORICAL_ACCOUNT);
+  let added = 0;
+  const lockedYears = [];
+
+  years.forEach(yr => {
+    if (typeof isLockedDate === "function" && isLockedDate(`${yr}-12-31`)) {
+      lockedYears.push(yr);
+      return;
+    }
+    const y = data[yr];
+    const date = `${yr}-12-31`;
+    const base = {
+      account: HISTORICAL_ACCOUNT,
+      category: "Historical Import",
+      chartAccount: "",
+      customer: "",
+      vendor: "",
+      payee: "",
+      tags: ["tax-return"],
+      reconciled: "R",
+      historical: true,
+      importBatch: batchId,
+    };
+    // Gross sales
+    state.transactions.push({ ...base, id: uid(), type: "income", date, amount: y.gross,
+      memo: `${yr} Schedule C — gross sales` });
+    added++;
+    // Returns & refunds (negative income modeled as expense for simplicity)
+    if (y.returns > 0) {
+      state.transactions.push({ ...base, id: uid(), type: "expense", date, amount: y.returns,
+        memo: `${yr} Schedule C — returns & refunds` });
+      added++;
+    }
+    // COGS
+    if (y.cogs > 0) {
+      state.transactions.push({ ...base, id: uid(), type: "expense", date, amount: y.cogs,
+        memo: `${yr} Schedule C — cost of goods sold` });
+      added++;
+    }
+    // Expenses by category
+    Object.entries(y.e || {}).forEach(([cat, amt]) => {
+      if (amt > 0) {
+        state.transactions.push({ ...base, id: uid(), type: "expense", date, amount: amt,
+          memo: `${yr} Schedule C — ${cat}` });
+        added++;
+      }
+    });
+  });
+
+  state.lastTaxHistoryImport = { batchId, count: added, when: new Date().toISOString(), years: years };
+  saveState();
+  if (typeof render === "function") render();
+  refreshTaxHistoryImportUi();
+  const msg = `Imported ${added} historical transaction${added === 1 ? "" : "s"} across ${years.length - lockedYears.length} years.` +
+    (lockedYears.length ? ` Skipped locked years: ${lockedYears.join(", ")}.` : "");
+  if (window.toast) toast(msg, { kind: "success" }); else alert(msg);
+}
+
+function undoTaxReturnHistoryImport() {
+  const last = state.lastTaxHistoryImport;
+  if (!last || !last.batchId) return;
+  const lockedHits = new Set();
+  (state.transactions || []).forEach(t => {
+    if (t.importBatch === last.batchId && isLockedDate(t.date)) lockedHits.add(t.date.slice(0, 4));
+  });
+  if (lockedHits.size) {
+    alert(`Cannot undo — imported rows in locked year${lockedHits.size === 1 ? "" : "s"} (${[...lockedHits].sort().join(", ")}). Unlock first.`);
+    return;
+  }
+  if (!confirm(`Remove all ${last.count} transactions from the tax-return history import?`)) return;
+  const before = state.transactions.length;
+  state.transactions = state.transactions.filter(t => t.importBatch !== last.batchId);
+  const removed = before - state.transactions.length;
+  state.lastTaxHistoryImport = null;
+  saveState();
+  if (typeof render === "function") render();
+  refreshTaxHistoryImportUi();
+  if (window.toast) toast(`Removed ${removed} historical transaction${removed === 1 ? "" : "s"}`, { kind: "success" });
+}
+
+document.getElementById("file-import-tax-history")?.addEventListener("change", e => {
+  const file = e.target.files && e.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const data = parseTaxHistoryHtml(String(reader.result || ""));
+      if (!Object.keys(data).length) {
+        alert("Couldn't find any year data (D or BIZ_ONLY objects) in that file. Make sure you picked the Tax-History.html export, not a different file.");
+      } else {
+        importTaxReturnHistory(data);
+      }
+    } catch (err) {
+      alert("Parse error: " + err.message);
+    } finally {
+      e.target.value = ""; // allow picking the same file again later
+    }
+  };
+  reader.onerror = () => alert("Failed to read file.");
+  reader.readAsText(file);
+});
+document.getElementById("btn-undo-tax-history-import")?.addEventListener("click", undoTaxReturnHistoryImport);
+
+// Historical-in-reports toggle. Persisted on state so it survives reloads.
+(function () {
+  const chk = document.getElementById("chk-include-historical");
+  if (!chk) return;
+  chk.checked = !!state.showHistoricalInReports;
+  chk.addEventListener("change", () => {
+    state.showHistoricalInReports = chk.checked;
+    saveState();
+    if (typeof render === "function") render();
+  });
+})();
+
+setTimeout(refreshTaxHistoryImportUi, 0);
+
 document.getElementById("btn-clear").addEventListener("click", () => {
   const answer = prompt(
     "This will permanently erase ALL transactions, categories, accounts, and payees.\n\n" +
@@ -13157,8 +13393,12 @@ function isNonJobCategory(cat) {
 }
 // Transaction-level check: category OR chart-of-account can mark a tx as
 // non-revenue (Equity contributions tag the chart-of-account, not category).
+// Historical tax-return backfill rows are also excluded unless the user has
+// flipped the "Include historical imports in reports" toggle in Settings —
+// one gate so every aggregator inherits the behaviour.
 function isNonJobTx(t) {
   if (!t) return false;
+  if (t.historical && !state.showHistoricalInReports) return true;
   return isNonJobCategory(t.category) || isEquityCategory(t.chartAccount);
 }
 

@@ -3038,6 +3038,20 @@
             <p class="muted" id="expense-import-undo-meta" style="margin:4px 0 6px;font-size:12px">No recent import to undo.</p>
             <button id="btn-undo-expense-import" class="btn" type="button" disabled>Undo last expense import</button>
           </div>
+          <div class="settings-field">
+            <span>Tax Return History</span>
+            <p class="muted" style="margin:4px 0 6px;font-size:12px">Backfills filed Schedule C data into a dedicated "📜 Historical (Tax Return)" account. Pick your Tax-History.html export — the app parses it in your browser; no data is uploaded anywhere. Hidden from reports by default; flip the toggle below to include.</p>
+            <label id="lbl-import-tax-history" class="btn file-btn">
+              Import Tax Return History (HTML)
+              <input type="file" id="file-import-tax-history" accept=".html,.htm,text/html" hidden />
+            </label>
+            <p class="muted" id="tax-history-import-meta" style="margin:6px 0;font-size:12px">Not yet imported.</p>
+            <button id="btn-undo-tax-history-import" class="btn" type="button" disabled>Undo last tax-history import</button>
+            <label style="display:flex;align-items:center;gap:8px;margin-top:10px;font-size:13px;cursor:pointer">
+              <input type="checkbox" id="chk-include-historical" />
+              <span>Include historical imports in reports &amp; charts</span>
+            </label>
+          </div>
           <a id="btn-user-manual" class="btn" href="manual.html" target="_blank" rel="noopener">User Manual</a>
           <button id="btn-app-info" class="btn" type="button">App Info</button>
         </div>
