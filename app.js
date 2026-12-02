@@ -290,8 +290,28 @@ function applyTxColWidths() {
 applyTxColWidths();
 
 function saveState() {
+  invalidateRealYearsCache();
   localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
   cloudSyncSchedulePush();
+}
+
+// Cache: years that contain at least one NON-historical transaction.
+// Used by isNonJobTx() so that when the historical-in-reports toggle is on,
+// historical rows are only counted for years with no real data (prevents
+// double-counting the current year's filed-return lump against the user's
+// detailed tx entries).
+let _realYearsCache = null;
+function invalidateRealYearsCache() { _realYearsCache = null; }
+function realYearsWithData() {
+  if (_realYearsCache) return _realYearsCache;
+  const s = new Set();
+  (state.transactions || []).forEach(t => {
+    if (t.historical) return;
+    const yr = (t.date || "").slice(0, 4);
+    if (yr) s.add(yr);
+  });
+  _realYearsCache = s;
+  return s;
 }
 
 // --------- Supabase Cloud Sync ---------
@@ -13398,7 +13418,14 @@ function isNonJobCategory(cat) {
 // one gate so every aggregator inherits the behaviour.
 function isNonJobTx(t) {
   if (!t) return false;
-  if (t.historical && !state.showHistoricalInReports) return true;
+  if (t.historical) {
+    if (!state.showHistoricalInReports) return true;
+    // Toggle is on: only count historical for years where there are NO
+    // real transactions — so the user's actual current-year detail isn't
+    // double-counted against the filed-return lump sum.
+    const yr = (t.date || "").slice(0, 4);
+    if (realYearsWithData().has(yr)) return true;
+  }
   return isNonJobCategory(t.category) || isEquityCategory(t.chartAccount);
 }
 
