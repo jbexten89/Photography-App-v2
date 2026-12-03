@@ -16684,32 +16684,34 @@ if (typeof populateAnalyticsFilters === "function") populateAnalyticsFilters();
       const breakdownKey = (ei && state.scheduleCMap[ei] !== undefined) ? ei : cat;
       if (mappedLine === "L2") {
         returns += amt;
-        const b = returnsBreakdown[breakdownKey] || (returnsBreakdown[breakdownKey] = { count: 0, sum: 0 });
-        b.count++; b.sum += amt;
+        const b = returnsBreakdown[breakdownKey] || (returnsBreakdown[breakdownKey] = { count: 0, sum: 0, txs: [] });
+        b.count++; b.sum += amt; b.txs.push({ t, amt });
         return;
       }
       if (t.type === "income") {
         grossReceipts += amt;
-        const b = incomeBreakdown[cat] || (incomeBreakdown[cat] = { count: 0, sum: 0 });
-        b.count++; b.sum += amt;
+        const b = incomeBreakdown[cat] || (incomeBreakdown[cat] = { count: 0, sum: 0, txs: [] });
+        b.count++; b.sum += amt; b.txs.push({ t, amt });
       } else {
         const line = mappedLine !== undefined ? mappedLine : "L27";
         if (!line) return;
         if (line === "L4") {
           cogs += amt;
-          const b = cogsBreakdown[breakdownKey] || (cogsBreakdown[breakdownKey] = { count: 0, sum: 0 });
-          b.count++; b.sum += amt;
+          const b = cogsBreakdown[breakdownKey] || (cogsBreakdown[breakdownKey] = { count: 0, sum: 0, txs: [] });
+          b.count++; b.sum += amt; b.txs.push({ t, amt });
         } else {
           lineTotals[line] = (lineTotals[line] || 0) + amt;
-          const b = lineBreakdown[line][breakdownKey] || (lineBreakdown[line][breakdownKey] = { count: 0, sum: 0 });
-          b.count++; b.sum += amt;
+          const b = lineBreakdown[line][breakdownKey] || (lineBreakdown[line][breakdownKey] = { count: 0, sum: 0, txs: [] });
+          b.count++; b.sum += amt; b.txs.push({ t, amt });
         }
       }
     });
-    // Halve Meals at 50% — apply to both the total and the per-category breakdown.
+    // Halve Meals at 50% — apply to total, per-category breakdown, and each tx.
     lineTotals["L24b"] = (lineTotals["L24b"] || 0) * 0.5;
     Object.keys(lineBreakdown["L24b"] || {}).forEach(k => {
-      lineBreakdown["L24b"][k].sum *= 0.5;
+      const b = lineBreakdown["L24b"][k];
+      b.sum *= 0.5;
+      (b.txs || []).forEach(x => { x.amt *= 0.5; });
     });
 
     // Mileage → Line 9 (auto-rolled). Sum trip miles in date range × rate.
@@ -16718,20 +16720,76 @@ if (typeof populateAnalyticsFilters === "function") populateAnalyticsFilters();
     const tripCount = (state.trips || []).filter(inRange).length;
     lineTotals["L9"] = (lineTotals["L9"] || 0) + (milesTotal * rate);
     if (milesTotal > 0) {
-      lineBreakdown["L9"]["Mileage trips"] = { count: tripCount, sum: milesTotal * rate, _meta: `${milesTotal.toFixed(1)} mi × $${rate.toFixed(3)}` };
+      const tripsInRange = (state.trips || []).filter(inRange);
+      lineBreakdown["L9"]["Mileage trips"] = {
+        count: tripCount,
+        sum: milesTotal * rate,
+        _meta: `${milesTotal.toFixed(1)} mi × $${rate.toFixed(3)}`,
+        trips: tripsInRange.map(tr => ({ tr, amt: (+tr.miles || 0) * rate })),
+      };
     }
 
+    // Slug a key to a safe id fragment.
+    const slug = (s) => String(s).replace(/[^a-zA-Z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "x";
+
+    // Build a tx-level row (3rd drill level — individual transactions).
+    const buildTxRows = (drillId, entries) => {
+      if (!entries || !entries.length) return "";
+      const sorted = entries.slice().sort((a, b) => (a.t.date || "").localeCompare(b.t.date || ""));
+      return sorted.map(({ t, amt }) => {
+        const party = (t.payee || t.vendor || t.customer || "").trim();
+        const memo = (t.memo || "").trim();
+        const label = [party, memo].filter(Boolean).join(" — ") || "(no description)";
+        return `
+          <tr class="sc-drill-row sc-drill-tx" data-drill-id="${drillId}" hidden>
+            <td></td>
+            <td><span style="display:inline-block;width:32px"></span><span class="muted">${escapeHtml(t.date || "")}</span> ${escapeHtml(label)}</td>
+            <td style="text-align:right">${fmtMoney(amt)}</td>
+          </tr>
+        `;
+      }).join("");
+    };
+
+    // Build mileage trip rows for the "Mileage trips" category expansion.
+    const buildTripRows = (drillId, trips) => {
+      if (!trips || !trips.length) return "";
+      const sorted = trips.slice().sort((a, b) => (a.tr.date || "").localeCompare(b.tr.date || ""));
+      return sorted.map(({ tr, amt }) => {
+        const purpose = (tr.purpose || "").trim() || "(no purpose)";
+        const miles = (+tr.miles || 0).toFixed(1);
+        return `
+          <tr class="sc-drill-row sc-drill-tx" data-drill-id="${drillId}" hidden>
+            <td></td>
+            <td><span style="display:inline-block;width:32px"></span><span class="muted">${escapeHtml(tr.date || "")}</span> ${escapeHtml(purpose)} <span class="muted" style="font-size:11px">· ${miles} mi</span></td>
+            <td style="text-align:right">${fmtMoney(amt)}</td>
+          </tr>
+        `;
+      }).join("");
+    };
+
     // Helper: render an expand row body for a given breakdown map.
+    // Each category row is itself drillable (expands to individual txs).
     const buildDrillRows = (drillId, breakdown) => {
       const cats = Object.entries(breakdown).sort((a, b) => b[1].sum - a[1].sum);
       if (!cats.length) return "";
-      return cats.map(([cat, info]) => `
-        <tr class="sc-drill-row" data-drill-id="${drillId}" hidden>
-          <td></td>
-          <td><span style="display:inline-block;width:14px"></span>${escapeHtml(cat)}${info._meta ? ` <span class="muted" style="font-size:11px">(${escapeHtml(info._meta)})</span>` : ""} <span class="muted" style="font-size:11px">· ${info.count} tx</span></td>
-          <td style="text-align:right">${fmtMoney(info.sum)}</td>
-        </tr>
-      `).join("");
+      return cats.map(([cat, info]) => {
+        const subId = `${drillId}-${slug(cat)}`;
+        const hasDetail = (info.txs && info.txs.length) || (info.trips && info.trips.length);
+        const caret = hasDetail ? `<span class="sc-caret sc-caret-sub">▸</span>` : `<span style="display:inline-block;width:12px"></span>`;
+        const rowClass = hasDetail ? "sc-drill-row sc-drillable" : "sc-drill-row";
+        const rowAttrs = hasDetail ? ` data-drill-target="${subId}" style="cursor:pointer"` : "";
+        const detailRows = info.trips
+          ? buildTripRows(subId, info.trips)
+          : buildTxRows(subId, info.txs);
+        return `
+          <tr class="${rowClass}" data-drill-id="${drillId}"${rowAttrs} hidden>
+            <td></td>
+            <td><span style="display:inline-block;width:14px"></span>${caret}${escapeHtml(cat)}${info._meta ? ` <span class="muted" style="font-size:11px">(${escapeHtml(info._meta)})</span>` : ""} <span class="muted" style="font-size:11px">· ${info.count} tx</span></td>
+            <td style="text-align:right">${fmtMoney(info.sum)}</td>
+          </tr>
+          ${detailRows}
+        `;
+      }).join("");
     };
 
     // Render Income table
@@ -16794,16 +16852,31 @@ if (typeof populateAnalyticsFilters === "function") populateAnalyticsFilters();
       }
     }
 
-    // Wire row click → toggle the drill rows visibility.
+    // Wire row click → toggle drill rows visibility.
+    // Two levels: line → categories, category → individual transactions.
+    // Clicking a nested drillable row shouldn't bubble to its parent row.
     document.querySelectorAll("#sc-report-container .sc-drillable").forEach(row => {
-      row.addEventListener("click", () => {
+      row.addEventListener("click", (e) => {
+        e.stopPropagation();
         const id = row.dataset.drillTarget;
         const expanded = row.classList.toggle("expanded");
         const caret = row.querySelector(".sc-caret");
         if (caret) caret.textContent = expanded ? "▾" : "▸";
-        document.querySelectorAll(`.sc-drill-row[data-drill-id="${id}"]`).forEach(r => {
+        document.querySelectorAll(`#sc-report-container .sc-drill-row[data-drill-id="${id}"]`).forEach(r => {
           r.hidden = !expanded;
         });
+        // When collapsing, also hide any descendant tx rows (sub-ids prefixed
+        // with this id + "-") and reset their parent carets.
+        if (!expanded) {
+          document.querySelectorAll(`#sc-report-container .sc-drill-row[data-drill-id^="${id}-"]`).forEach(r => {
+            r.hidden = true;
+          });
+          document.querySelectorAll(`#sc-report-container .sc-drillable[data-drill-target^="${id}-"]`).forEach(r => {
+            r.classList.remove("expanded");
+            const c = r.querySelector(".sc-caret");
+            if (c) c.textContent = "▸";
+          });
+        }
       });
     });
   }
