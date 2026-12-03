@@ -6822,13 +6822,38 @@ document.getElementById("file-import-tax-history")?.addEventListener("change", e
 });
 document.getElementById("btn-undo-tax-history-import")?.addEventListener("click", undoTaxReturnHistoryImport);
 
-// Historical-in-reports toggle. Persisted on state so it survives reloads.
+// Historical-in-reports toggles. Both persist on state so they survive reloads.
+// Including historical and "only historical" interact: turning on "only
+// historical" implies including historical, and we auto-tick that checkbox.
 (function () {
-  const chk = document.getElementById("chk-include-historical");
-  if (!chk) return;
-  chk.checked = !!state.showHistoricalInReports;
-  chk.addEventListener("change", () => {
-    state.showHistoricalInReports = chk.checked;
+  const chkInclude = document.getElementById("chk-include-historical");
+  const chkOnly    = document.getElementById("chk-only-historical");
+  if (!chkInclude || !chkOnly) return;
+  chkInclude.checked = !!state.showHistoricalInReports;
+  chkOnly.checked    = !!state.onlyHistoricalInReports;
+
+  const syncOnlyEnabled = () => {
+    chkOnly.disabled = !chkInclude.checked;
+    if (!chkInclude.checked && chkOnly.checked) {
+      chkOnly.checked = false;
+      state.onlyHistoricalInReports = false;
+    }
+  };
+  syncOnlyEnabled();
+
+  chkInclude.addEventListener("change", () => {
+    state.showHistoricalInReports = chkInclude.checked;
+    syncOnlyEnabled();
+    saveState();
+    if (typeof render === "function") render();
+  });
+  chkOnly.addEventListener("change", () => {
+    if (chkOnly.checked && !chkInclude.checked) {
+      // History-only requires historical to be included.
+      chkInclude.checked = true;
+      state.showHistoricalInReports = true;
+    }
+    state.onlyHistoricalInReports = chkOnly.checked;
     saveState();
     if (typeof render === "function") render();
   });
@@ -13418,11 +13443,16 @@ function isNonJobCategory(cat) {
 // one gate so every aggregator inherits the behaviour.
 function isNonJobTx(t) {
   if (!t) return false;
-  if (t.historical) {
+  if (state.onlyHistoricalInReports) {
+    // "History-only" mode: show historical for every year, hide every
+    // real transaction from aggregators. Lets the user see a pure
+    // filed-return view without the current year's detail.
+    if (!t.historical) return true;
+  } else if (t.historical) {
     if (!state.showHistoricalInReports) return true;
-    // Toggle is on: only count historical for years where there are NO
-    // real transactions — so the user's actual current-year detail isn't
-    // double-counted against the filed-return lump sum.
+    // Default blended mode: only count historical for years with NO
+    // real transactions — so filed-return lumps don't double-count the
+    // user's current-year detail.
     const yr = (t.date || "").slice(0, 4);
     if (realYearsWithData().has(yr)) return true;
   }
