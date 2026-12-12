@@ -10445,6 +10445,63 @@ document.getElementById("btn-invoice-print").addEventListener("click", () => {
   window.print();
 });
 
+// Print Envelope — opens a popup sized to a #10 envelope (9.5 × 4.125 in,
+// landscape) with the JB logo + "Invoice" marker in the return corner and
+// the current Bill To address centered on the face.
+document.getElementById("btn-invoice-envelope").addEventListener("click", () => {
+  const billto = (document.getElementById("invoice-billto")?.value || "").trim();
+  const recipientLines = billto ? billto.split(/\r?\n/).filter(Boolean) : [];
+  const logoUrl = new URL("logo.png", location.href).href;
+  const recipientHtml = recipientLines.length
+    ? recipientLines.map(l => escapeHtml(l)).join("<br>")
+    : '<span style="color:#888">(No Bill To address)</span>';
+  const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Envelope</title>
+<style>
+  @page { size: 9.5in 4.125in landscape; margin: 0; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: #fff; color: #000;
+    font-family: Georgia, "Times New Roman", serif; }
+  .envelope { width: 9.5in; height: 4.125in; position: relative; overflow: hidden; }
+  .return { position: absolute; top: 0.4in; left: 0.5in; width: 3.2in;
+    display: flex; flex-direction: column; gap: 4px; }
+  .return img { width: 2.6in; height: auto; display: block; }
+  .return .addr { font-size: 11pt; line-height: 1.35; margin-top: 2px; }
+  .invoice-mark { position: absolute; top: 0.4in; right: 0.5in;
+    font-family: Georgia, serif; font-style: italic; font-size: 20pt;
+    letter-spacing: 1px; }
+  .recipient { position: absolute; top: 50%; left: 50%;
+    transform: translate(-50%, -40%); font-size: 13pt; line-height: 1.55;
+    text-align: left; white-space: pre; }
+  .no-print { position: fixed; top: 8px; right: 8px; z-index: 100; display: flex; gap: 6px; }
+  .no-print button { padding: 6px 12px; font: inherit; font-size: 12px; cursor: pointer; }
+  @media print { .no-print { display: none !important; } }
+</style></head><body>
+  <div class="no-print">
+    <button type="button" onclick="window.print()">Print</button>
+    <button type="button" onclick="window.close()">Close</button>
+  </div>
+  <div class="envelope">
+    <div class="return">
+      <img src="${escapeHtml(logoUrl)}" alt="JB Photography" onerror="this.style.display='none'" />
+      <div class="addr">
+        114 Hogan Ln<br>
+        Bryan, OH 43506
+      </div>
+    </div>
+    <div class="invoice-mark">Invoice</div>
+    <div class="recipient">${recipientHtml}</div>
+  </div>
+  <script>
+    window.addEventListener("load", () => setTimeout(() => window.print(), 300));
+  </script>
+</body></html>`;
+  const w = window.open("", "jb-envelope", "width=950,height=460");
+  if (!w) { alert("Popup blocked — please allow popups for this site."); return; }
+  w.document.open();
+  w.document.write(html);
+  w.document.close();
+});
+
 // ============ SALES TAX LIABILITY REPORT ============
 function openTaxReport() {
   // Switch to the Reports tab with the Sales Tax Liability report selected
