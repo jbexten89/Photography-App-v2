@@ -10445,10 +10445,143 @@ document.getElementById("btn-invoice-print").addEventListener("click", () => {
   window.print();
 });
 
+// Load the logo as a base64 data URL (jsPDF needs raw image data). Cached
+// after first load so subsequent envelopes are instant.
+let _envelopeLogoDataUrl = null;
+async function loadEnvelopeLogoDataUrl() {
+  if (_envelopeLogoDataUrl) return _envelopeLogoDataUrl;
+  const resp = await fetch("logo.png");
+  if (!resp.ok) throw new Error("Could not load logo.png");
+  const blob = await resp.blob();
+  _envelopeLogoDataUrl = await new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(r.result);
+    r.onerror = () => reject(r.error);
+    r.readAsDataURL(blob);
+  });
+  return _envelopeLogoDataUrl;
+}
+
+// Build a #10 envelope PDF (9.5 x 4.125 in) with logo + return address +
+// "Invoice" marker + recipient lines, then open it in a new tab. The PDF's
+// embedded page size means the browser's print dialog defaults the paper
+// size to Envelope #10 instead of Letter.
+//
+// Rotation picks landscape vs portrait embedded page size (so printers that
+// want short-edge feed get a portrait PDF at 4.125 x 9.5, and long-edge
+// gets landscape at 9.5 x 4.125). Scale shrinks all positions proportionally.
+async function openEnvelopePdf(recipientLines, rot, scale) {
+  const jspdfNS = window.jspdf || (window.jsPDF && { jsPDF: window.jsPDF });
+  if (!jspdfNS || !jspdfNS.jsPDF) {
+    throw new Error("jsPDF library not loaded (check your connection and reload)");
+  }
+  const { jsPDF } = jspdfNS;
+  const logoData = await loadEnvelopeLogoDataUrl();
+
+  const portrait = rot === 90 || rot === 270;
+  const pageW = portrait ? 4.125 : 9.5;
+  const pageH = portrait ? 9.5   : 4.125;
+
+  const doc = new jsPDF({
+    orientation: portrait ? "portrait" : "landscape",
+    unit: "in",
+    format: [pageW, pageH],
+  });
+
+  // All layout coords are expressed in the envelope's natural landscape
+  // frame (9.5 w x 4.125 h). We draw into that frame, then rotate the
+  // whole thing to land correctly on a portrait-paper envelope if needed.
+  // jsPDF 2.x doesn't have a single "page transform" so we instead draw
+  // directly in portrait coords when portrait is true, with everything
+  // rotated via jsPDF's angle parameter.
+
+  const L = 9.5, Hh = 4.125; // natural landscape dims
+  // For each natural (x, y) on the 9.5x4.125 face, compute the printed
+  // position on the actual page given rotation + scale.
+  function mapPoint(x, y) {
+    // Scale around the envelope center, then rotate.
+    const cx = L / 2, cy = Hh / 2;
+    const sx = cx + (x - cx) * scale;
+    const sy = cy + (y - cy) * scale;
+    const rx = sx - cx, ry = sy - cy;
+    const rad = (rot * Math.PI) / 180;
+    const cos = Math.cos(rad), sin = Math.sin(rad);
+    const rotatedX = rx * cos - ry * sin;
+    const rotatedY = rx * sin + ry * cos;
+    return { x: pageW / 2 + rotatedX, y: pageH / 2 + rotatedY };
+  }
+
+  // --- Logo (2.5 x 1.5 in approx) at top-left of natural frame ---
+  const logoW = 2.5 * scale;
+  const logoH = 1.5 * scale;
+  // Position: top-left corner of logo at (0.4, 0.3) in natural frame.
+  // For rotated placement, jsPDF's addImage supports an angle around the
+  // image's top-left corner. We compute where that corner should land.
+  const logoCorner = mapPoint(0.4, 0.3);
+  doc.addImage(
+    logoData,
+    "PNG",
+    logoCorner.x,
+    logoCorner.y,
+    logoW,
+    logoH,
+    undefined,
+    "FAST",
+    rot
+  );
+
+  // Return address under the logo. Baseline 0.3 (logo top) + 1.5 (logo
+  // height) + 0.2 (gap) = 2.0, then each line ~0.18 in.
+  doc.setFont("times", "normal");
+  doc.setFontSize(10.5 * scale);
+  const returnLines = ["114 Hogan Ln", "Bryan, OH 43506"];
+  returnLines.forEach((line, i) => {
+    const p = mapPoint(0.4, 2.05 + i * 0.2);
+    doc.text(line, p.x, p.y, { angle: rot, baseline: "top" });
+  });
+
+  // "Invoice" marker in the top-right corner.
+  doc.setFont("times", "italic");
+  doc.setFontSize(18 * scale);
+  // Right-align manually: approximate "Invoice" width at 18pt italic ~0.9in.
+  const invX = L - 0.5 - 0.9;
+  const pInv = mapPoint(invX, 0.4);
+  doc.text("Invoice", pInv.x, pInv.y, { angle: rot, baseline: "top" });
+
+  // Recipient block, left edge at 4.3in, vertically centered on the face.
+  doc.setFont("times", "normal");
+  doc.setFontSize(13 * scale);
+  const nLines = Math.max(recipientLines.length, 1);
+  const lineGap = 0.22;
+  const blockHeight = (nLines - 1) * lineGap;
+  const startY = (Hh / 2) - blockHeight / 2;
+  const lines = recipientLines.length ? recipientLines : ["(No Bill To address)"];
+  lines.forEach((line, i) => {
+    const p = mapPoint(4.3, startY + i * lineGap);
+    doc.text(line, p.x, p.y, { angle: rot, baseline: "middle" });
+  });
+
+  // Open in a new tab. The PDF viewer will default to printing on the
+  // PDF's embedded page size (Envelope #10).
+  const blob = doc.output("blob");
+  const url = URL.createObjectURL(blob);
+  const w = window.open(url, "_blank");
+  if (!w) {
+    // Popup blocked — fall back to a download link.
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "envelope.pdf";
+    a.click();
+  }
+  // Revoke after a delay so the new tab has time to load it.
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
 // Print Envelope — opens an in-app modal with a #10 envelope preview inside
 // an iframe (so printing it won't print the whole app). User picks rotation
 // (0/90/180/270°) and scale to match however their printer feeds envelopes.
-// Choices persist in localStorage.
+// Clicking Print builds a true PDF (via jsPDF) and opens it in a new tab,
+// so the printer dialog defaults to Envelope #10 instead of Letter.
 function buildEnvelopeIframeHtml(logoUrl, recipientHtml) {
   // Pure static HTML — no scripts, no localStorage. The parent modal drives
   // all state by posting new <style> / transform values into the iframe.
@@ -10526,13 +10659,13 @@ document.getElementById("btn-invoice-envelope").addEventListener("click", () => 
         <label style="display:flex; gap:6px; align-items:center;">Scale
           <input type="number" id="env-in-scale" min="40" max="150" step="5" value="100" style="width:70px; padding:5px 8px; background:#fff; color:#111; border:1px solid #bbb; border-radius:4px;"> %
         </label>
-        <button type="button" id="env-btn-print" class="btn primary">Print</button>
+        <button type="button" id="env-btn-print" class="btn primary">Open PDF to Print</button>
         <button type="button" id="env-btn-close" class="btn">Close</button>
       </div>
       <p class="muted" style="margin:4px 0 8px; font-size:12px;">
-        In the print dialog: Paper Size = <b>#10 Envelope</b> (or custom 9.5 × 4.125 in),
-        Margins = <b>None</b>, Scale = <b>100%</b>. Turn off "Fit to page". If it prints
-        too large or clipped, drop the Scale % and try again.
+        Clicking <b>Open PDF to Print</b> builds a #10 envelope PDF and opens it in a new tab.
+        In the PDF viewer's print dialog, paper size will default to <b>Envelope #10</b>.
+        Set Margins = <b>None</b>, Scale = <b>100%</b>, and uncheck "Fit to page" if shown.
       </p>
       <div style="background:#e6e6e6; padding:20px; display:flex; justify-content:center; align-items:center; min-height: 360px;">
         <iframe id="env-iframe" style="border:0; background:#fff; display:block;"></iframe>
@@ -10590,12 +10723,14 @@ document.getElementById("btn-invoice-envelope").addEventListener("click", () => 
   iframe.addEventListener("load", apply);
   selRot.addEventListener("change", apply);
   inScale.addEventListener("input", apply);
-  btnPrint.addEventListener("click", () => {
+  btnPrint.addEventListener("click", async () => {
     try {
-      iframe.contentWindow.focus();
-      iframe.contentWindow.print();
+      const rot = parseInt(selRot.value, 10) || 0;
+      const scale = (parseFloat(inScale.value) || 100) / 100;
+      await openEnvelopePdf(recipientLines, rot, scale);
     } catch (e) {
-      alert("Print failed: " + e.message);
+      console.error(e);
+      alert("PDF generation failed: " + e.message);
     }
   });
   btnClose.addEventListener("click", () => {
