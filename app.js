@@ -10516,7 +10516,7 @@ document.getElementById("btn-invoice-envelope").addEventListener("click", () => 
       <div style="display:flex; align-items:center; gap:14px; flex-wrap:wrap; padding-bottom:8px;">
         <h2 style="margin:0; flex:1">Envelope Preview</h2>
         <label style="display:flex; gap:6px; align-items:center;">Rotation
-          <select id="env-sel-rot" style="padding:5px 8px;">
+          <select id="env-sel-rot" style="padding:5px 8px; background:#fff; color:#111; border:1px solid #bbb; border-radius:4px;">
             <option value="0">0° (long-edge, upright)</option>
             <option value="180">180° (long-edge, flipped)</option>
             <option value="90">90° CW (short-edge)</option>
@@ -10524,7 +10524,7 @@ document.getElementById("btn-invoice-envelope").addEventListener("click", () => 
           </select>
         </label>
         <label style="display:flex; gap:6px; align-items:center;">Scale
-          <input type="number" id="env-in-scale" min="40" max="150" step="5" value="100" style="width:70px; padding:5px 8px;"> %
+          <input type="number" id="env-in-scale" min="40" max="150" step="5" value="100" style="width:70px; padding:5px 8px; background:#fff; color:#111; border:1px solid #bbb; border-radius:4px;"> %
         </label>
         <button type="button" id="env-btn-print" class="btn primary">Print</button>
         <button type="button" id="env-btn-close" class="btn">Close</button>
