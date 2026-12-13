@@ -10445,43 +10445,20 @@ document.getElementById("btn-invoice-print").addEventListener("click", () => {
   window.print();
 });
 
-// Print Envelope — opens a popup sized to a #10 envelope with the JB logo +
-// "Invoice" marker in the return corner and the current Bill To address on
-// the face. User picks rotation (0/90/180/270°) and scale to match however
-// their printer feeds envelopes. Choices are remembered between prints.
-document.getElementById("btn-invoice-envelope").addEventListener("click", () => {
-  const billto = (document.getElementById("invoice-billto")?.value || "").trim();
-  const recipientLines = billto ? billto.split(/\r?\n/).filter(l => l.trim()) : [];
-  const logoUrl = new URL("logo.png", location.href).href;
-  const recipientHtml = recipientLines.length
-    ? recipientLines.map(l => escapeHtml(l)).join("<br>")
-    : '<span style="color:#888">(No Bill To address)</span>';
-  // Remember last choices.
-  let savedRot   = parseInt(localStorage.getItem("jb-envelope-rotation") || "0", 10);
-  let savedScale = parseFloat(localStorage.getItem("jb-envelope-scale") || "1");
-  if (![0, 90, 180, 270].includes(savedRot)) savedRot = 0;
-  if (!(savedScale >= 0.3 && savedScale <= 1.5)) savedScale = 1;
-  const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Envelope</title>
+// Print Envelope — opens an in-app modal with a #10 envelope preview inside
+// an iframe (so printing it won't print the whole app). User picks rotation
+// (0/90/180/270°) and scale to match however their printer feeds envelopes.
+// Choices persist in localStorage.
+function buildEnvelopeIframeHtml(logoUrl, recipientHtml) {
+  // Pure static HTML — no scripts, no localStorage. The parent modal drives
+  // all state by posting new <style> / transform values into the iframe.
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Envelope</title>
 <style>
   * { box-sizing: border-box; }
-  html, body { margin: 0; padding: 0; background: #e6e6e6; color: #000;
+  html, body { margin: 0; padding: 0; background: #fff; color: #000;
     font-family: Georgia, "Times New Roman", serif; }
-  .toolbar { position: fixed; top: 0; left: 0; right: 0; background: #f5f5f5;
-    border-bottom: 1px solid #bbb; padding: 10px 14px; z-index: 100;
-    display: flex; gap: 14px; align-items: center; flex-wrap: wrap;
-    font-family: -apple-system, system-ui, sans-serif; font-size: 13px; }
-  .toolbar label { display: flex; gap: 6px; align-items: center; cursor: pointer; }
-  .toolbar select, .toolbar input[type="number"] {
-    padding: 5px 8px; font: inherit; font-size: 13px;
-    border: 1px solid #bbb; border-radius: 4px; background: #fff; }
-  .toolbar button { padding: 7px 14px; font: inherit; font-size: 13px; cursor: pointer;
-    background: #2563eb; color: #fff; border: 0; border-radius: 4px; font-weight: 600; }
-  .toolbar button.secondary { background: #e5e7eb; color: #111; }
-  .toolbar .hint { color: #555; font-size: 12px; flex-basis: 100%;
-    padding-top: 4px; border-top: 1px dashed #ccc; margin-top: 2px; }
-  .stage { padding: 110px 20px 40px; display: flex; justify-content: center; }
-  .envelope-wrap { background: #fff; box-shadow: 0 2px 10px rgba(0,0,0,.2);
-    position: relative; overflow: hidden; }
+  .envelope-wrap { position: relative; overflow: hidden; margin: 0 auto;
+    background: #fff; }
   .envelope { position: absolute; top: 50%; left: 50%;
     width: 9.5in; height: 4.125in;
     transform-origin: center center; }
@@ -10496,90 +10473,138 @@ document.getElementById("btn-invoice-envelope").addEventListener("click", () => 
     transform: translateY(-50%); font-size: 13pt; line-height: 1.55;
     text-align: left; max-width: 4.5in; }
   @page { margin: 0; }
-  @media print {
-    html, body { background: #fff; }
-    .toolbar { display: none !important; }
-    .stage { padding: 0; }
-    .envelope-wrap { box-shadow: none; }
-  }
 </style>
 <style id="page-style"></style>
 </head><body>
-  <div class="toolbar">
-    <strong>Envelope Preview</strong>
-    <label>Rotation
-      <select id="sel-rot">
-        <option value="0">0° (long-edge, text upright)</option>
-        <option value="180">180° (long-edge, flipped)</option>
-        <option value="90">90° CW (short-edge)</option>
-        <option value="270">270° CW / 90° CCW (short-edge)</option>
-      </select>
-    </label>
-    <label>Scale
-      <input type="number" id="in-scale" min="40" max="150" step="5" value="100" style="width: 70px"> %
-    </label>
-    <button type="button" id="btn-print">Print</button>
-    <button type="button" class="secondary" onclick="window.close()">Close</button>
-    <div class="hint">
-      In the print dialog: Paper Size = <b>#10 Envelope</b> (or custom 9.5 × 4.125 in),
-      Margins = <b>None</b>, Scale = <b>100%</b>. Turn off "Fit to page".
-      If it still prints too large or in a corner, drop the Scale % here and try again.
+  <div class="envelope-wrap" id="envelope-wrap">
+    <div class="envelope" id="envelope">
+      <div class="return">
+        <img src="${escapeHtml(logoUrl)}" alt="JB Photography" onerror="this.style.display='none'" />
+        <div class="addr">
+          114 Hogan Ln<br>
+          Bryan, OH 43506
+        </div>
+      </div>
+      <div class="invoice-mark">Invoice</div>
+      <div class="recipient">${recipientHtml}</div>
     </div>
   </div>
-  <div class="stage">
-    <div class="envelope-wrap" id="envelope-wrap">
-      <div class="envelope" id="envelope">
-        <div class="return">
-          <img src="${escapeHtml(logoUrl)}" alt="JB Photography" onerror="this.style.display='none'" />
-          <div class="addr">
-            114 Hogan Ln<br>
-            Bryan, OH 43506
-          </div>
-        </div>
-        <div class="invoice-mark">Invoice</div>
-        <div class="recipient">${recipientHtml}</div>
+</body></html>`;
+}
+
+document.getElementById("btn-invoice-envelope").addEventListener("click", () => {
+  const billto = (document.getElementById("invoice-billto")?.value || "").trim();
+  const recipientLines = billto ? billto.split(/\r?\n/).filter(l => l.trim()) : [];
+  const logoUrl = new URL("logo.png", location.href).href;
+  const recipientHtml = recipientLines.length
+    ? recipientLines.map(l => escapeHtml(l)).join("<br>")
+    : '<span style="color:#888">(No Bill To address)</span>';
+
+  let savedRot   = parseInt(localStorage.getItem("jb-envelope-rotation") || "0", 10);
+  let savedScale = parseFloat(localStorage.getItem("jb-envelope-scale") || "1");
+  if (![0, 90, 180, 270].includes(savedRot)) savedRot = 0;
+  if (!(savedScale >= 0.3 && savedScale <= 1.5)) savedScale = 1;
+
+  // Build the modal in the main document.
+  let modal = document.getElementById("envelope-modal");
+  if (modal) modal.remove();
+  modal = document.createElement("div");
+  modal.id = "envelope-modal";
+  modal.className = "modal";
+  modal.innerHTML = `
+    <div class="modal-content" style="max-width: 1000px; width: 92vw;">
+      <div style="display:flex; align-items:center; gap:14px; flex-wrap:wrap; padding-bottom:8px;">
+        <h2 style="margin:0; flex:1">Envelope Preview</h2>
+        <label style="display:flex; gap:6px; align-items:center;">Rotation
+          <select id="env-sel-rot" style="padding:5px 8px;">
+            <option value="0">0° (long-edge, upright)</option>
+            <option value="180">180° (long-edge, flipped)</option>
+            <option value="90">90° CW (short-edge)</option>
+            <option value="270">270° CW / 90° CCW (short-edge)</option>
+          </select>
+        </label>
+        <label style="display:flex; gap:6px; align-items:center;">Scale
+          <input type="number" id="env-in-scale" min="40" max="150" step="5" value="100" style="width:70px; padding:5px 8px;"> %
+        </label>
+        <button type="button" id="env-btn-print" class="btn primary">Print</button>
+        <button type="button" id="env-btn-close" class="btn">Close</button>
+      </div>
+      <p class="muted" style="margin:4px 0 8px; font-size:12px;">
+        In the print dialog: Paper Size = <b>#10 Envelope</b> (or custom 9.5 × 4.125 in),
+        Margins = <b>None</b>, Scale = <b>100%</b>. Turn off "Fit to page". If it prints
+        too large or clipped, drop the Scale % and try again.
+      </p>
+      <div style="background:#e6e6e6; padding:20px; display:flex; justify-content:center; align-items:center; min-height: 360px;">
+        <iframe id="env-iframe" style="border:0; background:#fff; display:block;"></iframe>
       </div>
     </div>
-  </div>
-  <script>
-    const W = 9.5, H = 4.125; // inches
-    const pageStyle = document.getElementById("page-style");
-    const selRot = document.getElementById("sel-rot");
-    const inScale = document.getElementById("in-scale");
-    const envelope = document.getElementById("envelope");
-    const wrap = document.getElementById("envelope-wrap");
-    function apply() {
-      const rot = parseInt(selRot.value, 10);
-      const scale = (parseFloat(inScale.value) || 100) / 100;
-      // Content is a 9.5 × 4.125 landscape box. For 90/270 rotations the
-      // envelope paper is portrait so swap wrap dimensions.
-      const portrait = rot === 90 || rot === 270;
-      const pageW = portrait ? H : W;
-      const pageH = portrait ? W : H;
+  `;
+  document.body.appendChild(modal);
+  modal.classList.remove("hidden");
+
+  const iframe  = document.getElementById("env-iframe");
+  const selRot  = document.getElementById("env-sel-rot");
+  const inScale = document.getElementById("env-in-scale");
+  const btnPrint = document.getElementById("env-btn-print");
+  const btnClose = document.getElementById("env-btn-close");
+
+  // Load the static envelope doc into the iframe via srcdoc.
+  iframe.srcdoc = buildEnvelopeIframeHtml(logoUrl, recipientHtml);
+
+  const W = 9.5, H = 4.125;
+  function apply() {
+    const rot = parseInt(selRot.value, 10) || 0;
+    const scale = (parseFloat(inScale.value) || 100) / 100;
+    const portrait = rot === 90 || rot === 270;
+    const pageW = portrait ? H : W;
+    const pageH = portrait ? W : H;
+    const doc = iframe.contentDocument;
+    if (!doc) return;
+    const wrap = doc.getElementById("envelope-wrap");
+    const env  = doc.getElementById("envelope");
+    const pageStyle = doc.getElementById("page-style");
+    if (wrap) {
       wrap.style.width  = (pageW * scale) + "in";
       wrap.style.height = (pageH * scale) + "in";
-      envelope.style.transform =
+    }
+    if (env) {
+      env.style.transform =
         "translate(-50%, -50%) rotate(" + rot + "deg) scale(" + scale + ")";
+    }
+    if (pageStyle) {
       pageStyle.textContent =
         "@page { size: " + pageW + "in " + pageH + "in; margin: 0; }";
-      try {
-        localStorage.setItem("jb-envelope-rotation", String(rot));
-        localStorage.setItem("jb-envelope-scale", String(scale));
-      } catch (e) {}
     }
-    selRot.value = ${JSON.stringify(String(savedRot))};
-    inScale.value = ${Math.round(savedScale * 100)};
-    apply();
-    selRot.addEventListener("change", apply);
-    inScale.addEventListener("input", apply);
-    document.getElementById("btn-print").addEventListener("click", () => window.print());
-  </script>
-</body></html>`;
-  const w = window.open("", "jb-envelope", "width=1000,height=720");
-  if (!w) { alert("Popup blocked — please allow popups for this site."); return; }
-  w.document.open();
-  w.document.write(html);
-  w.document.close();
+    // Resize the iframe on screen to fit the preview (96dpi).
+    iframe.style.width  = Math.round(pageW * scale * 96) + "px";
+    iframe.style.height = Math.round(pageH * scale * 96) + "px";
+    try {
+      localStorage.setItem("jb-envelope-rotation", String(rot));
+      localStorage.setItem("jb-envelope-scale", String(scale));
+    } catch (e) {}
+  }
+
+  selRot.value = String(savedRot);
+  inScale.value = Math.round(savedScale * 100);
+  // Apply after the iframe document is ready.
+  iframe.addEventListener("load", apply);
+  selRot.addEventListener("change", apply);
+  inScale.addEventListener("input", apply);
+  btnPrint.addEventListener("click", () => {
+    try {
+      iframe.contentWindow.focus();
+      iframe.contentWindow.print();
+    } catch (e) {
+      alert("Print failed: " + e.message);
+    }
+  });
+  btnClose.addEventListener("click", () => {
+    modal.classList.add("hidden");
+    modal.remove();
+  });
+  modal.addEventListener("click", (e) => {
+    if (e.target === modal) { modal.classList.add("hidden"); modal.remove(); }
+  });
 });
 
 // ============ SALES TAX LIABILITY REPORT ============
