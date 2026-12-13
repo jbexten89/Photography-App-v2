@@ -10445,12 +10445,10 @@ document.getElementById("btn-invoice-print").addEventListener("click", () => {
   window.print();
 });
 
-// Print Envelope — opens a popup sized to a #10 envelope (9.5 × 4.125 in)
-// with the JB logo + "Invoice" marker in the return corner and the current
-// Bill To address centered on the face. Two layouts are provided — pick the
-// one that matches how your printer feeds envelopes.
-//   • Long-edge feed  (landscape, 9.5 × 4.125 in page)
-//   • Short-edge feed (portrait,  4.125 × 9.5 in page, content rotated 90°)
+// Print Envelope — opens a popup sized to a #10 envelope with the JB logo +
+// "Invoice" marker in the return corner and the current Bill To address on
+// the face. User picks rotation (0/90/180/270°) and scale to match however
+// their printer feeds envelopes. Choices are remembered between prints.
 document.getElementById("btn-invoice-envelope").addEventListener("click", () => {
   const billto = (document.getElementById("invoice-billto")?.value || "").trim();
   const recipientLines = billto ? billto.split(/\r?\n/).filter(l => l.trim()) : [];
@@ -10458,8 +10456,11 @@ document.getElementById("btn-invoice-envelope").addEventListener("click", () => 
   const recipientHtml = recipientLines.length
     ? recipientLines.map(l => escapeHtml(l)).join("<br>")
     : '<span style="color:#888">(No Bill To address)</span>';
-  // Remember the last orientation so the user doesn't re-pick each time.
-  const savedMode = localStorage.getItem("jb-envelope-feed") || "long";
+  // Remember last choices.
+  let savedRot   = parseInt(localStorage.getItem("jb-envelope-rotation") || "0", 10);
+  let savedScale = parseFloat(localStorage.getItem("jb-envelope-scale") || "1");
+  if (![0, 90, 180, 270].includes(savedRot)) savedRot = 0;
+  if (!(savedScale >= 0.3 && savedScale <= 1.5)) savedScale = 1;
   const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Envelope</title>
 <style>
   * { box-sizing: border-box; }
@@ -10470,26 +10471,20 @@ document.getElementById("btn-invoice-envelope").addEventListener("click", () => 
     display: flex; gap: 14px; align-items: center; flex-wrap: wrap;
     font-family: -apple-system, system-ui, sans-serif; font-size: 13px; }
   .toolbar label { display: flex; gap: 6px; align-items: center; cursor: pointer; }
+  .toolbar select, .toolbar input[type="number"] {
+    padding: 5px 8px; font: inherit; font-size: 13px;
+    border: 1px solid #bbb; border-radius: 4px; background: #fff; }
   .toolbar button { padding: 7px 14px; font: inherit; font-size: 13px; cursor: pointer;
     background: #2563eb; color: #fff; border: 0; border-radius: 4px; font-weight: 600; }
   .toolbar button.secondary { background: #e5e7eb; color: #111; }
-  .toolbar .hint { color: #555; font-size: 12px; margin-left: auto; }
-  .stage { padding: 80px 20px 40px; display: flex; justify-content: center; }
-  .envelope-wrap { background: #fff; box-shadow: 0 2px 10px rgba(0,0,0,.2); }
-
-  /* Long-edge feed (landscape) — natural layout */
-  body.mode-long .envelope-wrap { width: 9.5in; height: 4.125in; }
-  body.mode-long .envelope { width: 9.5in; height: 4.125in; position: relative; overflow: hidden; }
-
-  /* Short-edge feed (portrait) — same content, rotated 90° CCW so top of
-     envelope becomes the right edge of the 4.125 × 9.5 portrait page. */
-  body.mode-short .envelope-wrap { width: 4.125in; height: 9.5in; position: relative; overflow: hidden; }
-  body.mode-short .envelope { width: 9.5in; height: 4.125in; position: absolute;
-    top: 50%; left: 50%;
-    transform: translate(-50%, -50%) rotate(-90deg);
-    transform-origin: center center;
-  }
-
+  .toolbar .hint { color: #555; font-size: 12px; flex-basis: 100%;
+    padding-top: 4px; border-top: 1px dashed #ccc; margin-top: 2px; }
+  .stage { padding: 110px 20px 40px; display: flex; justify-content: center; }
+  .envelope-wrap { background: #fff; box-shadow: 0 2px 10px rgba(0,0,0,.2);
+    position: relative; overflow: hidden; }
+  .envelope { position: absolute; top: 50%; left: 50%;
+    width: 9.5in; height: 4.125in;
+    transform-origin: center center; }
   .return { position: absolute; top: 0.3in; left: 0.4in; width: 3.3in;
     display: flex; flex-direction: column; gap: 4px; }
   .return img { width: 2.5in; height: auto; display: block; }
@@ -10500,34 +10495,40 @@ document.getElementById("btn-invoice-envelope").addEventListener("click", () => 
   .recipient { position: absolute; top: 50%; left: 4.3in;
     transform: translateY(-50%); font-size: 13pt; line-height: 1.55;
     text-align: left; max-width: 4.5in; }
-
   @page { margin: 0; }
-  body.mode-long  { }
-  body.mode-short { }
   @media print {
     html, body { background: #fff; }
     .toolbar { display: none !important; }
     .stage { padding: 0; }
     .envelope-wrap { box-shadow: none; }
-    body.mode-long  { }
-    body.mode-short { }
   }
-  /* Separate @page rules per mode */
-  body.mode-long { --_pg: 0; }
 </style>
 <style id="page-style"></style>
-</head><body class="mode-${savedMode}">
+</head><body>
   <div class="toolbar">
     <strong>Envelope Preview</strong>
-    <label><input type="radio" name="feed" value="long"${savedMode === "long" ? " checked" : ""}> Long-edge feed (landscape)</label>
-    <label><input type="radio" name="feed" value="short"${savedMode === "short" ? " checked" : ""}> Short-edge feed (portrait)</label>
+    <label>Rotation
+      <select id="sel-rot">
+        <option value="0">0° (long-edge, text upright)</option>
+        <option value="180">180° (long-edge, flipped)</option>
+        <option value="90">90° CW (short-edge)</option>
+        <option value="270">270° CW / 90° CCW (short-edge)</option>
+      </select>
+    </label>
+    <label>Scale
+      <input type="number" id="in-scale" min="40" max="150" step="5" value="100" style="width: 70px"> %
+    </label>
     <button type="button" id="btn-print">Print</button>
     <button type="button" class="secondary" onclick="window.close()">Close</button>
-    <span class="hint">In the print dialog, set Paper Size to <b>#10 Envelope</b> and Margins to <b>None</b>. Turn off "Fit to page".</span>
+    <div class="hint">
+      In the print dialog: Paper Size = <b>#10 Envelope</b> (or custom 9.5 × 4.125 in),
+      Margins = <b>None</b>, Scale = <b>100%</b>. Turn off "Fit to page".
+      If it still prints too large or in a corner, drop the Scale % here and try again.
+    </div>
   </div>
   <div class="stage">
-    <div class="envelope-wrap">
-      <div class="envelope">
+    <div class="envelope-wrap" id="envelope-wrap">
+      <div class="envelope" id="envelope">
         <div class="return">
           <img src="${escapeHtml(logoUrl)}" alt="JB Photography" onerror="this.style.display='none'" />
           <div class="addr">
@@ -10541,18 +10542,36 @@ document.getElementById("btn-invoice-envelope").addEventListener("click", () => 
     </div>
   </div>
   <script>
+    const W = 9.5, H = 4.125; // inches
     const pageStyle = document.getElementById("page-style");
-    function applyMode(mode) {
-      document.body.className = "mode-" + mode;
-      pageStyle.textContent = mode === "long"
-        ? "@page { size: 9.5in 4.125in; margin: 0; }"
-        : "@page { size: 4.125in 9.5in; margin: 0; }";
-      try { localStorage.setItem("jb-envelope-feed", mode); } catch (e) {}
+    const selRot = document.getElementById("sel-rot");
+    const inScale = document.getElementById("in-scale");
+    const envelope = document.getElementById("envelope");
+    const wrap = document.getElementById("envelope-wrap");
+    function apply() {
+      const rot = parseInt(selRot.value, 10);
+      const scale = (parseFloat(inScale.value) || 100) / 100;
+      // Content is a 9.5 × 4.125 landscape box. For 90/270 rotations the
+      // envelope paper is portrait so swap wrap dimensions.
+      const portrait = rot === 90 || rot === 270;
+      const pageW = portrait ? H : W;
+      const pageH = portrait ? W : H;
+      wrap.style.width  = (pageW * scale) + "in";
+      wrap.style.height = (pageH * scale) + "in";
+      envelope.style.transform =
+        "translate(-50%, -50%) rotate(" + rot + "deg) scale(" + scale + ")";
+      pageStyle.textContent =
+        "@page { size: " + pageW + "in " + pageH + "in; margin: 0; }";
+      try {
+        localStorage.setItem("jb-envelope-rotation", String(rot));
+        localStorage.setItem("jb-envelope-scale", String(scale));
+      } catch (e) {}
     }
-    applyMode(${JSON.stringify(savedMode)});
-    document.querySelectorAll('input[name="feed"]').forEach(r => {
-      r.addEventListener("change", () => applyMode(r.value));
-    });
+    selRot.value = ${JSON.stringify(String(savedRot))};
+    inScale.value = ${Math.round(savedScale * 100)};
+    apply();
+    selRot.addEventListener("change", apply);
+    inScale.addEventListener("input", apply);
     document.getElementById("btn-print").addEventListener("click", () => window.print());
   </script>
 </body></html>`;
