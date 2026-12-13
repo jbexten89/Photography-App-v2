@@ -10639,10 +10639,10 @@ document.getElementById("btn-invoice-envelope").addEventListener("click", () => 
         <button type="button" id="env-btn-print" class="btn primary">Open PDF to Print</button>
         <button type="button" id="env-btn-close" class="btn">Close</button>
       </div>
-      <p class="muted" style="margin:4px 0 8px; font-size:12px;">
-        Clicking <b>Open PDF to Print</b> builds a #10 envelope PDF and opens it in a new tab.
-        In the PDF viewer's print dialog, paper size will default to <b>Envelope #10</b>.
-        Set Margins = <b>None</b>, Scale = <b>100%</b>, and uncheck "Fit to page" if shown.
+      <p class="muted" style="margin:4px 0 8px; font-size:12px; padding:8px 10px; background:#2a2a2a; border-left:3px solid #f0ad4e; border-radius:3px;">
+        <b>Before printing:</b> set Rotation to <b>90° CW (short-edge)</b> above,
+        and in the PDF viewer's print dialog set Paper Size to <b>#10 Envelope</b>.
+        Also set Margins = <b>None</b>, Scale = <b>100%</b>, and uncheck "Fit to page" if shown.
       </p>
       <div style="background:#e6e6e6; padding:20px; display:flex; justify-content:center; align-items:center; min-height: 360px;">
         <iframe id="env-iframe" style="border:0; background:#fff; display:block;"></iframe>
