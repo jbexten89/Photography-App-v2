@@ -10445,57 +10445,118 @@ document.getElementById("btn-invoice-print").addEventListener("click", () => {
   window.print();
 });
 
-// Print Envelope — opens a popup sized to a #10 envelope (9.5 × 4.125 in,
-// landscape) with the JB logo + "Invoice" marker in the return corner and
-// the current Bill To address centered on the face.
+// Print Envelope — opens a popup sized to a #10 envelope (9.5 × 4.125 in)
+// with the JB logo + "Invoice" marker in the return corner and the current
+// Bill To address centered on the face. Two layouts are provided — pick the
+// one that matches how your printer feeds envelopes.
+//   • Long-edge feed  (landscape, 9.5 × 4.125 in page)
+//   • Short-edge feed (portrait,  4.125 × 9.5 in page, content rotated 90°)
 document.getElementById("btn-invoice-envelope").addEventListener("click", () => {
   const billto = (document.getElementById("invoice-billto")?.value || "").trim();
-  const recipientLines = billto ? billto.split(/\r?\n/).filter(Boolean) : [];
+  const recipientLines = billto ? billto.split(/\r?\n/).filter(l => l.trim()) : [];
   const logoUrl = new URL("logo.png", location.href).href;
   const recipientHtml = recipientLines.length
     ? recipientLines.map(l => escapeHtml(l)).join("<br>")
     : '<span style="color:#888">(No Bill To address)</span>';
+  // Remember the last orientation so the user doesn't re-pick each time.
+  const savedMode = localStorage.getItem("jb-envelope-feed") || "long";
   const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Envelope</title>
 <style>
-  @page { size: 9.5in 4.125in landscape; margin: 0; }
   * { box-sizing: border-box; }
-  html, body { margin: 0; padding: 0; background: #fff; color: #000;
+  html, body { margin: 0; padding: 0; background: #e6e6e6; color: #000;
     font-family: Georgia, "Times New Roman", serif; }
-  .envelope { width: 9.5in; height: 4.125in; position: relative; overflow: hidden; }
-  .return { position: absolute; top: 0.4in; left: 0.5in; width: 3.2in;
+  .toolbar { position: fixed; top: 0; left: 0; right: 0; background: #f5f5f5;
+    border-bottom: 1px solid #bbb; padding: 10px 14px; z-index: 100;
+    display: flex; gap: 14px; align-items: center; flex-wrap: wrap;
+    font-family: -apple-system, system-ui, sans-serif; font-size: 13px; }
+  .toolbar label { display: flex; gap: 6px; align-items: center; cursor: pointer; }
+  .toolbar button { padding: 7px 14px; font: inherit; font-size: 13px; cursor: pointer;
+    background: #2563eb; color: #fff; border: 0; border-radius: 4px; font-weight: 600; }
+  .toolbar button.secondary { background: #e5e7eb; color: #111; }
+  .toolbar .hint { color: #555; font-size: 12px; margin-left: auto; }
+  .stage { padding: 80px 20px 40px; display: flex; justify-content: center; }
+  .envelope-wrap { background: #fff; box-shadow: 0 2px 10px rgba(0,0,0,.2); }
+
+  /* Long-edge feed (landscape) — natural layout */
+  body.mode-long .envelope-wrap { width: 9.5in; height: 4.125in; }
+  body.mode-long .envelope { width: 9.5in; height: 4.125in; position: relative; overflow: hidden; }
+
+  /* Short-edge feed (portrait) — same content, rotated 90° CCW so top of
+     envelope becomes the right edge of the 4.125 × 9.5 portrait page. */
+  body.mode-short .envelope-wrap { width: 4.125in; height: 9.5in; position: relative; overflow: hidden; }
+  body.mode-short .envelope { width: 9.5in; height: 4.125in; position: absolute;
+    top: 50%; left: 50%;
+    transform: translate(-50%, -50%) rotate(-90deg);
+    transform-origin: center center;
+  }
+
+  .return { position: absolute; top: 0.3in; left: 0.4in; width: 3.3in;
     display: flex; flex-direction: column; gap: 4px; }
-  .return img { width: 2.6in; height: auto; display: block; }
-  .return .addr { font-size: 11pt; line-height: 1.35; margin-top: 2px; }
+  .return img { width: 2.5in; height: auto; display: block; }
+  .return .addr { font-size: 10.5pt; line-height: 1.35; margin-top: 2px; }
   .invoice-mark { position: absolute; top: 0.4in; right: 0.5in;
-    font-family: Georgia, serif; font-style: italic; font-size: 20pt;
+    font-family: Georgia, serif; font-style: italic; font-size: 18pt;
     letter-spacing: 1px; }
-  .recipient { position: absolute; top: 50%; left: 50%;
-    transform: translate(-50%, -40%); font-size: 13pt; line-height: 1.55;
-    text-align: left; white-space: pre; }
-  .no-print { position: fixed; top: 8px; right: 8px; z-index: 100; display: flex; gap: 6px; }
-  .no-print button { padding: 6px 12px; font: inherit; font-size: 12px; cursor: pointer; }
-  @media print { .no-print { display: none !important; } }
-</style></head><body>
-  <div class="no-print">
-    <button type="button" onclick="window.print()">Print</button>
-    <button type="button" onclick="window.close()">Close</button>
+  .recipient { position: absolute; top: 50%; left: 4.3in;
+    transform: translateY(-50%); font-size: 13pt; line-height: 1.55;
+    text-align: left; max-width: 4.5in; }
+
+  @page { margin: 0; }
+  body.mode-long  { }
+  body.mode-short { }
+  @media print {
+    html, body { background: #fff; }
+    .toolbar { display: none !important; }
+    .stage { padding: 0; }
+    .envelope-wrap { box-shadow: none; }
+    body.mode-long  { }
+    body.mode-short { }
+  }
+  /* Separate @page rules per mode */
+  body.mode-long { --_pg: 0; }
+</style>
+<style id="page-style"></style>
+</head><body class="mode-${savedMode}">
+  <div class="toolbar">
+    <strong>Envelope Preview</strong>
+    <label><input type="radio" name="feed" value="long"${savedMode === "long" ? " checked" : ""}> Long-edge feed (landscape)</label>
+    <label><input type="radio" name="feed" value="short"${savedMode === "short" ? " checked" : ""}> Short-edge feed (portrait)</label>
+    <button type="button" id="btn-print">Print</button>
+    <button type="button" class="secondary" onclick="window.close()">Close</button>
+    <span class="hint">In the print dialog, set Paper Size to <b>#10 Envelope</b> and Margins to <b>None</b>. Turn off "Fit to page".</span>
   </div>
-  <div class="envelope">
-    <div class="return">
-      <img src="${escapeHtml(logoUrl)}" alt="JB Photography" onerror="this.style.display='none'" />
-      <div class="addr">
-        114 Hogan Ln<br>
-        Bryan, OH 43506
+  <div class="stage">
+    <div class="envelope-wrap">
+      <div class="envelope">
+        <div class="return">
+          <img src="${escapeHtml(logoUrl)}" alt="JB Photography" onerror="this.style.display='none'" />
+          <div class="addr">
+            114 Hogan Ln<br>
+            Bryan, OH 43506
+          </div>
+        </div>
+        <div class="invoice-mark">Invoice</div>
+        <div class="recipient">${recipientHtml}</div>
       </div>
     </div>
-    <div class="invoice-mark">Invoice</div>
-    <div class="recipient">${recipientHtml}</div>
   </div>
   <script>
-    window.addEventListener("load", () => setTimeout(() => window.print(), 300));
+    const pageStyle = document.getElementById("page-style");
+    function applyMode(mode) {
+      document.body.className = "mode-" + mode;
+      pageStyle.textContent = mode === "long"
+        ? "@page { size: 9.5in 4.125in; margin: 0; }"
+        : "@page { size: 4.125in 9.5in; margin: 0; }";
+      try { localStorage.setItem("jb-envelope-feed", mode); } catch (e) {}
+    }
+    applyMode(${JSON.stringify(savedMode)});
+    document.querySelectorAll('input[name="feed"]').forEach(r => {
+      r.addEventListener("change", () => applyMode(r.value));
+    });
+    document.getElementById("btn-print").addEventListener("click", () => window.print());
   </script>
 </body></html>`;
-  const w = window.open("", "jb-envelope", "width=950,height=460");
+  const w = window.open("", "jb-envelope", "width=1000,height=720");
   if (!w) { alert("Popup blocked — please allow popups for this site."); return; }
   w.document.open();
   w.document.write(html);
