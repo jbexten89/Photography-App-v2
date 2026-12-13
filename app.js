@@ -10462,55 +10462,85 @@ async function loadEnvelopeLogoDataUrl() {
   return _envelopeLogoDataUrl;
 }
 
-// Build a #10 envelope PDF (9.5 x 4.125 in, landscape) with logo + return
-// address + "Invoice" marker + recipient lines, then open it in a new tab.
-// The PDF's embedded page size means the browser's print dialog defaults the
-// paper size to Envelope #10 instead of Letter.
+// Build a #10 envelope PDF with logo + return address + "Invoice" marker +
+// recipient lines, then open it in a new tab.
 //
-// Orientation is ALWAYS landscape in the PDF — matching Word's "Envelope
-// #10, Landscape" setup. Whether the printer physically rotates the content
-// for short-edge feed is the driver's job (same as Word).
-async function openEnvelopePdf(recipientLines) {
+// Approach: render the entire envelope face to an off-screen canvas at 300
+// DPI, rotating the canvas transform so content lands correctly for the
+// chosen feed orientation. Then embed the canvas as a single image in a
+// one-page PDF whose embedded page size tells the printer to default to
+// Envelope #10. This avoids jsPDF's per-element rotation quirks entirely.
+async function openEnvelopePdf(recipientLines, rot) {
   const jspdfNS = window.jspdf || (window.jsPDF && { jsPDF: window.jsPDF });
   if (!jspdfNS || !jspdfNS.jsPDF) {
     throw new Error("jsPDF library not loaded (check your connection and reload)");
   }
   const { jsPDF } = jspdfNS;
   const logoData = await loadEnvelopeLogoDataUrl();
+  // Decode the logo so drawImage can rasterize it synchronously.
+  const logoImg = new Image();
+  logoImg.src = logoData;
+  await logoImg.decode().catch(() => {});
 
-  const pageW = 9.5;
-  const pageH = 4.125;
+  const DPI = 300;
+  const r = ((rot % 360) + 360) % 360;
+  const portrait = r === 90 || r === 270;
+  const pageW = portrait ? 4.125 : 9.5;  // inches
+  const pageH = portrait ? 9.5   : 4.125;
+  const natW = 9.5, natH = 4.125;         // natural landscape face
+
+  const cvs = document.createElement("canvas");
+  cvs.width  = Math.round(pageW * DPI);
+  cvs.height = Math.round(pageH * DPI);
+  const ctx = cvs.getContext("2d");
+  ctx.fillStyle = "white";
+  ctx.fillRect(0, 0, cvs.width, cvs.height);
+
+  // Move origin to page center, rotate, then shift so the natural landscape
+  // frame's top-left sits at (0, 0) in post-rotation coords. After this, all
+  // draw calls use natural frame coords in inches × DPI.
+  ctx.save();
+  ctx.translate(cvs.width / 2, cvs.height / 2);
+  ctx.rotate(r * Math.PI / 180);
+  ctx.translate(-natW * DPI / 2, -natH * DPI / 2);
+
+  // --- Logo: 2.5 × 1.5 in at (0.4, 0.3) ---
+  if (logoImg.complete && logoImg.naturalWidth > 0) {
+    ctx.drawImage(logoImg, 0.4 * DPI, 0.3 * DPI, 2.5 * DPI, 1.5 * DPI);
+  }
+
+  // --- Return address under logo ---
+  ctx.fillStyle = "black";
+  ctx.textBaseline = "top";
+  ctx.font = `${Math.round(10.5 * DPI / 72)}px "Times New Roman", Times, serif`;
+  ctx.fillText("114 Hogan Ln",   0.4 * DPI, 2.0 * DPI);
+  ctx.fillText("Bryan, OH 43506", 0.4 * DPI, 2.2 * DPI);
+
+  // --- "Invoice" marker top-right ---
+  ctx.font = `italic ${Math.round(18 * DPI / 72)}px "Times New Roman", Times, serif`;
+  const invW = ctx.measureText("Invoice").width;
+  ctx.fillText("Invoice", (natW - 0.5) * DPI - invW, 0.6 * DPI);
+
+  // --- Recipient block centered vertically, left at 4.3 in ---
+  ctx.font = `${Math.round(13 * DPI / 72)}px "Times New Roman", Times, serif`;
+  ctx.textBaseline = "middle";
+  const lines = recipientLines.length ? recipientLines : ["(No Bill To address)"];
+  const lineGapPx = 0.22 * DPI;
+  const blockH = (lines.length - 1) * lineGapPx;
+  const startY = (natH * DPI) / 2 - blockH / 2;
+  lines.forEach((line, i) => {
+    ctx.fillText(line, 4.3 * DPI, startY + i * lineGapPx);
+  });
+
+  ctx.restore();
+
+  const imgData = cvs.toDataURL("image/jpeg", 0.95);
   const doc = new jsPDF({
-    orientation: "landscape",
+    orientation: portrait ? "portrait" : "landscape",
     unit: "in",
     format: [pageW, pageH],
   });
-
-  // Return corner — logo + address at top-left.
-  const logoW = 2.5, logoH = 1.5;
-  doc.addImage(logoData, "PNG", 0.4, 0.3, logoW, logoH, undefined, "FAST");
-
-  doc.setFont("times", "normal");
-  doc.setFontSize(10.5);
-  doc.text("114 Hogan Ln", 0.4, 2.0, { baseline: "top" });
-  doc.text("Bryan, OH 43506", 0.4, 2.2, { baseline: "top" });
-
-  // "Invoice" marker in the top-right corner.
-  doc.setFont("times", "italic");
-  doc.setFontSize(18);
-  const invW = doc.getTextWidth("Invoice");
-  doc.text("Invoice", pageW - 0.5 - invW, 0.6, { baseline: "top" });
-
-  // Recipient block, left edge at 4.3in, vertically centered on the face.
-  doc.setFont("times", "normal");
-  doc.setFontSize(13);
-  const lines = recipientLines.length ? recipientLines : ["(No Bill To address)"];
-  const lineGap = 0.22;
-  const blockHeight = (lines.length - 1) * lineGap;
-  const startY = (pageH / 2) - blockHeight / 2;
-  lines.forEach((line, i) => {
-    doc.text(line, 4.3, startY + i * lineGap, { baseline: "middle" });
-  });
+  doc.addImage(imgData, "JPEG", 0, 0, pageW, pageH, undefined, "FAST");
 
   const blob = doc.output("blob");
   const url = URL.createObjectURL(blob);
@@ -10672,7 +10702,8 @@ document.getElementById("btn-invoice-envelope").addEventListener("click", () => 
   inScale.addEventListener("input", apply);
   btnPrint.addEventListener("click", async () => {
     try {
-      await openEnvelopePdf(recipientLines);
+      const rot = parseInt(selRot.value, 10) || 0;
+      await openEnvelopePdf(recipientLines, rot);
     } catch (e) {
       console.error(e);
       alert("PDF generation failed: " + e.message);
